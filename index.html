@@ -1,0 +1,164 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>直播狀態回報</title>
+<style>
+:root{--bg:#0f1220;--card:rgba(255,255,255,.07);--line:rgba(255,255,255,.14);--text:#f2f4fa;--sub:#9aa3bd;--accent:#6ea8ff;--ok:#4ade80;--err:#f87171}
+@media (prefers-color-scheme: light){:root{--bg:#eef1f8;--card:rgba(255,255,255,.75);--line:rgba(0,0,0,.1);--text:#1b2033;--sub:#5b6480;--accent:#2f6df0}}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+body{margin:0;min-height:100vh;font-family:system-ui,"Noto Sans TC","PingFang TC","Microsoft JhengHei",sans-serif;background:radial-gradient(circle at 20% 0%,#243060 0,transparent 50%),var(--bg);color:var(--text);display:flex;justify-content:center;padding:max(20px,env(safe-area-inset-top)) 16px max(20px,env(safe-area-inset-bottom))}
+main{width:100%;max-width:480px}
+h1{font-size:1.4rem;margin:8px 0 4px}
+p.sub{color:var(--sub);margin:0 0 18px;font-size:.92rem}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+button.r{appearance:none;border:1px solid var(--line);background:var(--card);color:var(--text);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border-radius:18px;padding:18px 10px;font-size:1rem;font-weight:600;cursor:pointer;display:flex;flex-direction:column;align-items:center;gap:6px;transition:transform .12s,border-color .2s}
+button.r .e{font-size:1.8rem}
+button.r:active{transform:scale(.96)}
+button.r:disabled{opacity:.45;cursor:not-allowed}
+button.r.sel{border-color:var(--accent)}
+label{display:block;margin:18px 0 6px;color:var(--sub);font-size:.85rem}
+input{width:100%;border-radius:12px;border:1px solid var(--line);background:var(--card);color:var(--text);padding:12px;font-size:1rem}
+#toast{margin-top:16px;min-height:1.4em;text-align:center;font-size:.95rem}
+#toast.ok{color:var(--ok)}#toast.err{color:var(--err)}
+.sec{margin:0 0 14px}
+.sec>span{display:block;color:var(--sub);font-size:.85rem;margin-bottom:6px}
+.chips{display:flex;flex-wrap:wrap;gap:8px}
+.chip{appearance:none;border:1px solid var(--line);background:var(--card);color:var(--text);border-radius:999px;padding:8px 14px;font-size:.92rem;cursor:pointer}
+.chip.on{border-color:var(--accent);background:var(--accent);color:#fff}
+input.bad{border-color:var(--err)}
+footer{margin-top:20px;text-align:center;color:var(--sub);font-size:.78rem}
+</style>
+</head>
+<body>
+<main>
+  <h1>📡 直播狀態回報</h1>
+  <p class="sub">遇到問題嗎？點一下告訴主播，我們會盡快處理。</p>
+
+  <div class="sec"><span>直播項目（必填）</span><input id="stream" maxlength="40" placeholder="例如：2027跨年直播"></div>
+  <div class="sec"><span>觀看方式</span><div class="chips" id="orients"></div></div>
+
+  <div class="grid" id="grid"></div>
+
+  <label for="note">補充說明（選填）</label>
+  <input id="note" maxlength="80" placeholder="例如：手機 / 4G / 約 10 秒前開始">
+
+  <div id="toast" role="status"></div>
+  <footer>同一類型回報有 <span id="cd"></span> 秒冷卻，避免重複通知</footer>
+</main>
+
+<script>
+// ====== 設定區 ======
+const NTFY_SERVER = "https://ntfy.sh";
+const NTFY_TOPIC  = "liu-live-report-x7k29q2008";   // ntfy topic（需與手機 App 訂閱的名稱一致）
+const COOLDOWN_SEC = 30;                         // 同一個觀眾兩次回報的間隔
+const ORIENTS = ["橫式", "直式"];                // 直播畫面方向
+const ITEMS = [
+  {id:"lag",   emoji:"🐌", label:"畫面卡頓",   priority:4, tags:"warning,snail"},
+  {id:"nosound",emoji:"🔇", label:"沒有聲音",   priority:5, tags:"rotating_light,mute"},
+  {id:"quiet", emoji:"🔉", label:"聲音太小",   priority:3, tags:"loud_sound"},
+  {id:"loud",  emoji:"📢", label:"聲音太大",   priority:3, tags:"loud_sound"},
+  {id:"blur",  emoji:"🌫️", label:"畫面模糊",   priority:3, tags:"eyes"},
+  {id:"black", emoji:"⬛", label:"黑畫面",     priority:5, tags:"rotating_light,black_large_square"},
+  {id:"desync",emoji:"⏱️", label:"音畫不同步", priority:4, tags:"warning,stopwatch"},
+  {id:"down",  emoji:"🚨", label:"直播中斷",   priority:5, tags:"rotating_light,sos"},
+  {id:"chatlag",emoji:"💬", label:"聊天室卡頓", priority:3, tags:"speech_balloon,snail"},
+  {id:"chatstuck",emoji:"🔄", label:"聊天室無法更新", priority:4, tags:"warning,arrows_counterclockwise"},
+];
+// ====================
+
+const $ = s => document.querySelector(s);
+const grid = $("#grid"), toast = $("#toast"), note = $("#note");
+$("#cd").textContent = COOLDOWN_SEC;
+
+const sel = {stream: "", orient: ORIENTS[0]};
+function saveSel(){ try{ localStorage.setItem("sel", JSON.stringify(sel)); }catch(e){} }
+try{
+  const s = JSON.parse(localStorage.getItem("sel") || "{}");
+  if (typeof s.stream === "string") sel.stream = s.stream.slice(0, 40);
+  if (ORIENTS.includes(s.orient)) sel.orient = s.orient;
+}catch(e){}
+function chips(el, list, key){
+  el.innerHTML = "";
+  list.forEach(v => {
+    const b = document.createElement("button");
+    b.className = "chip" + (sel[key] === v ? " on" : "");
+    b.textContent = v;
+    b.onclick = () => {
+      sel[key] = v;
+      try{ localStorage.setItem("sel", JSON.stringify(sel)); }catch(e){}
+      chips(el, list, key);
+    };
+    el.appendChild(b);
+  });
+}
+const streamInput = $("#stream");
+streamInput.value = sel.stream;
+streamInput.addEventListener("input", () => {
+  sel.stream = streamInput.value; saveSel();
+  streamInput.classList.remove("bad");
+  if (toast.textContent === "請先填寫直播項目") say("");
+});
+chips($("#orients"), ORIENTS, "orient");
+
+let lastSent = 0;
+try { lastSent = +localStorage.getItem("lastReport") || 0; } catch(e){}
+
+function say(msg, cls){ toast.textContent = msg; toast.className = cls || ""; }
+
+function setDisabled(v){ grid.querySelectorAll("button").forEach(b => b.disabled = v); }
+
+function tick(){
+  const left = Math.ceil(COOLDOWN_SEC - (Date.now() - lastSent)/1000);
+  if (left > 0){ setDisabled(true); say("已送出，" + left + " 秒後可再次回報", "ok"); setTimeout(tick, 500); }
+  else { setDisabled(false); if (toast.className === "ok" && toast.textContent.includes("後可再次")) say(""); }
+}
+
+async function report(item, btn){
+  if (Date.now() - lastSent < COOLDOWN_SEC*1000) return;
+  if (!sel.stream.trim()){
+    streamInput.classList.add("bad");
+    streamInput.focus();
+    say("請先填寫直播項目", "err");
+    return;
+  }
+  if (NTFY_TOPIC.startsWith("請改成")){ say("尚未設定 NTFY_TOPIC", "err"); return; }
+  setDisabled(true); say("送出中…");
+  const time = new Date().toLocaleTimeString("zh-TW",{hour12:false,timeZone:"Asia/Taipei"});
+  const extra = note.value.trim();
+  try{
+    const res = await fetch(NTFY_SERVER, {
+      method: "POST",
+      headers: {"Content-Type":"application/json"},
+      body: JSON.stringify({
+        topic: NTFY_TOPIC,
+        title: item.emoji + " 觀眾回報：" + item.label,
+        message: sel.stream.trim() + "｜" + sel.orient + "｜" + time + (extra ? "｜" + extra : ""),
+        priority: item.priority,
+        tags: item.tags.split(",")
+      })
+    });
+    if (!res.ok) throw new Error(res.status);
+    lastSent = Date.now();
+    try{ localStorage.setItem("lastReport", lastSent); }catch(e){}
+    note.value = "";
+    say("✅ 已通知主播，謝謝你！", "ok");
+    setTimeout(tick, 1200);
+  }catch(e){
+    say("送出失敗，請稍後再試", "err");
+    setDisabled(false);
+  }
+}
+
+ITEMS.forEach(it => {
+  const b = document.createElement("button");
+  b.className = "r";
+  b.innerHTML = '<span class="e">' + it.emoji + '</span>' + it.label;
+  b.onclick = () => report(it, b);
+  grid.appendChild(b);
+});
+tick();
+</script>
+</body>
+</html>
