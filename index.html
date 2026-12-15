@@ -4,6 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>直播狀態回報</title>
+<meta name="claude:search" content="觀眾用的直播狀態回報頁面：填寫直播項目、選擇直式或橫式，點選畫面卡頓、沒有聲音、黑畫面、直播中斷、聊天室卡頓或其他事項（可複選），再按送出完成回報。外觀是深色玻璃質感的卡片按鈕，也可稱為直播問題回報表單。">
 <style>
 :root{--bg:#0f1220;--card:rgba(255,255,255,.07);--line:rgba(255,255,255,.14);--text:#f2f4fa;--sub:#9aa3bd;--accent:#6ea8ff;--ok:#4ade80;--err:#f87171}
 @media (prefers-color-scheme: light){:root{--bg:#eef1f8;--card:rgba(255,255,255,.75);--line:rgba(0,0,0,.1);--text:#1b2033;--sub:#5b6480;--accent:#2f6df0}}
@@ -13,37 +14,43 @@ main{width:100%;max-width:480px}
 h1{font-size:1.4rem;margin:8px 0 4px}
 p.sub{color:var(--sub);margin:0 0 18px;font-size:.92rem}
 .grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}
-button.r{appearance:none;border:1px solid var(--line);background:var(--card);color:var(--text);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border-radius:18px;padding:18px 10px;font-size:1rem;font-weight:600;cursor:pointer;display:flex;flex-direction:column;align-items:center;gap:6px;transition:transform .12s,border-color .2s}
+button.r{appearance:none;border:1px solid var(--line);background:var(--card);color:var(--text);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border-radius:18px;padding:18px 10px;font-size:1rem;font-weight:600;cursor:pointer;display:flex;flex-direction:column;align-items:center;gap:6px;transition:transform .12s,border-color .2s,background .2s}
 button.r .e{font-size:1.8rem}
+button.r.wide{grid-column:1/-1;flex-direction:row;justify-content:center;gap:10px;padding:14px 10px}
+button.r.wide .e{font-size:1.4rem}
 button.r:active{transform:scale(.96)}
 button.r:disabled{opacity:.45;cursor:not-allowed}
-button.r.sel{border-color:var(--accent)}
+button.r.sel{border-color:var(--accent);background:rgba(110,168,255,.22)}
 label{display:block;margin:18px 0 6px;color:var(--sub);font-size:.85rem}
 input{width:100%;border-radius:12px;border:1px solid var(--line);background:var(--card);color:var(--text);padding:12px;font-size:1rem}
-#toast{margin-top:16px;min-height:1.4em;text-align:center;font-size:.95rem}
-#toast.ok{color:var(--ok)}#toast.err{color:var(--err)}
 .sec{margin:0 0 14px}
 .sec>span{display:block;color:var(--sub);font-size:.85rem;margin-bottom:6px}
 .chips{display:flex;flex-wrap:wrap;gap:8px}
 .chip{appearance:none;border:1px solid var(--line);background:var(--card);color:var(--text);border-radius:999px;padding:8px 14px;font-size:.92rem;cursor:pointer}
 .chip.on{border-color:var(--accent);background:var(--accent);color:#fff}
 input.bad{border-color:var(--err)}
+#send{appearance:none;width:100%;margin-top:16px;border:0;border-radius:16px;padding:16px;font-size:1.05rem;font-weight:700;background:var(--accent);color:#fff;cursor:pointer;transition:transform .12s,opacity .2s}
+#send:active{transform:scale(.98)}
+#send:disabled{opacity:.4;cursor:not-allowed}
+#toast{margin-top:14px;min-height:1.4em;text-align:center;font-size:.95rem}
+#toast.ok{color:var(--ok)}#toast.err{color:var(--err)}
 footer{margin-top:20px;text-align:center;color:var(--sub);font-size:.78rem}
 </style>
 </head>
 <body>
 <main>
   <h1>📡 直播狀態回報</h1>
-  <p class="sub">遇到問題嗎？點一下告訴主播，我們會盡快處理。</p>
+  <p class="sub">遇到問題嗎？可複選，選好後按「送出」告訴主播。</p>
 
   <div class="sec"><span>直播項目（必填）</span><input id="stream" maxlength="40" placeholder="例如：2027跨年直播"></div>
   <div class="sec"><span>觀看方式</span><div class="chips" id="orients"></div></div>
 
   <div class="grid" id="grid"></div>
 
-  <label for="note">補充說明（選填）</label>
-  <input id="note" maxlength="80" placeholder="例如：手機 / 4G / 約 10 秒前開始">
+  <label for="note">補充說明（選填；選「其他事項」時必填）</label>
+  <input id="note" maxlength="120" placeholder="例如：手機 / 4G / 約 10 秒前開始">
 
+  <button id="send" disabled>送出回報</button>
   <div id="toast" role="status"></div>
   <footer>同一類型回報有 <span id="cd"></span> 秒冷卻，避免重複通知</footer>
 </main>
@@ -65,11 +72,12 @@ const ITEMS = [
   {id:"down",  emoji:"🚨", label:"直播中斷",   priority:5, tags:"rotating_light,sos"},
   {id:"chatlag",emoji:"💬", label:"聊天室卡頓", priority:3, tags:"speech_balloon,snail"},
   {id:"chatstuck",emoji:"🔄", label:"聊天室無法更新", priority:4, tags:"warning,arrows_counterclockwise"},
+  {id:"other", emoji:"📝", label:"其他事項",   priority:3, tags:"memo", wide:true},
 ];
 // ====================
 
 const $ = s => document.querySelector(s);
-const grid = $("#grid"), toast = $("#toast"), note = $("#note");
+const grid = $("#grid"), toast = $("#toast"), note = $("#note"), sendBtn = $("#send");
 $("#cd").textContent = COOLDOWN_SEC;
 
 const sel = {stream: "", orient: ORIENTS[0]};
@@ -85,11 +93,7 @@ function chips(el, list, key){
     const b = document.createElement("button");
     b.className = "chip" + (sel[key] === v ? " on" : "");
     b.textContent = v;
-    b.onclick = () => {
-      sel[key] = v;
-      try{ localStorage.setItem("sel", JSON.stringify(sel)); }catch(e){}
-      chips(el, list, key);
-    };
+    b.onclick = () => { sel[key] = v; saveSel(); chips(el, list, key); };
     el.appendChild(b);
   });
 }
@@ -98,66 +102,96 @@ streamInput.value = sel.stream;
 streamInput.addEventListener("input", () => {
   sel.stream = streamInput.value; saveSel();
   streamInput.classList.remove("bad");
-  if (toast.textContent === "請先填寫直播項目") say("");
+  if (toast.className === "err") say("");
+});
+note.addEventListener("input", () => {
+  note.classList.remove("bad");
+  if (toast.className === "err") say("");
 });
 chips($("#orients"), ORIENTS, "orient");
 
+const picked = new Set();
+let busy = false;
 let lastSent = 0;
 try { lastSent = +localStorage.getItem("lastReport") || 0; } catch(e){}
 
+const cooling = () => Date.now() - lastSent < COOLDOWN_SEC * 1000;
 function say(msg, cls){ toast.textContent = msg; toast.className = cls || ""; }
 
-function setDisabled(v){ grid.querySelectorAll("button").forEach(b => b.disabled = v); }
-
-function tick(){
-  const left = Math.ceil(COOLDOWN_SEC - (Date.now() - lastSent)/1000);
-  if (left > 0){ setDisabled(true); say("已送出，" + left + " 秒後可再次回報", "ok"); setTimeout(tick, 500); }
-  else { setDisabled(false); if (toast.className === "ok" && toast.textContent.includes("後可再次")) say(""); }
+function refresh(){
+  const off = cooling() || busy;
+  grid.querySelectorAll("button").forEach(b => b.disabled = off);
+  sendBtn.disabled = off || picked.size === 0;
+  sendBtn.textContent = picked.size ? "送出回報（已選 " + picked.size + " 項）" : "送出回報";
 }
 
-async function report(item, btn){
-  if (Date.now() - lastSent < COOLDOWN_SEC*1000) return;
+function tick(){
+  const left = Math.ceil(COOLDOWN_SEC - (Date.now() - lastSent) / 1000);
+  if (left > 0){ say("已送出，" + left + " 秒後可再次回報", "ok"); refresh(); setTimeout(tick, 500); }
+  else { if (toast.textContent.includes("後可再次")) say(""); refresh(); }
+}
+
+async function send(){
+  if (cooling() || busy || picked.size === 0) return;
   if (!sel.stream.trim()){
-    streamInput.classList.add("bad");
-    streamInput.focus();
-    say("請先填寫直播項目", "err");
-    return;
+    streamInput.classList.add("bad"); streamInput.focus();
+    say("請先填寫直播項目", "err"); return;
+  }
+  const extra = note.value.trim();
+  if (picked.has("other") && !extra){
+    note.classList.add("bad"); note.focus();
+    say("請在補充說明填寫其他事項", "err"); return;
   }
   if (NTFY_TOPIC.startsWith("請改成")){ say("尚未設定 NTFY_TOPIC", "err"); return; }
-  setDisabled(true); say("送出中…");
-  const time = new Date().toLocaleTimeString("zh-TW",{hour12:false,timeZone:"Asia/Taipei"});
-  const extra = note.value.trim();
+
+  const items = ITEMS.filter(i => picked.has(i.id));
+  const time = new Date().toLocaleTimeString("zh-TW", {hour12:false, timeZone:"Asia/Taipei"});
+  busy = true; refresh(); say("送出中…");
   try{
     const res = await fetch(NTFY_SERVER, {
       method: "POST",
       headers: {"Content-Type":"application/json"},
       body: JSON.stringify({
         topic: NTFY_TOPIC,
-        title: item.emoji + " 觀眾回報：" + item.label,
+        title: "觀眾回報：" + items.map(i => i.emoji + i.label).join("、"),
         message: sel.stream.trim() + "｜" + sel.orient + "｜" + time + (extra ? "｜" + extra : ""),
-        priority: item.priority,
-        tags: item.tags.split(",")
+        priority: Math.max(...items.map(i => i.priority)),
+        tags: [...new Set(items.flatMap(i => i.tags.split(",")))].slice(0, 5)
       })
     });
     if (!res.ok) throw new Error(res.status);
     lastSent = Date.now();
     try{ localStorage.setItem("lastReport", lastSent); }catch(e){}
+    picked.clear();
+    grid.querySelectorAll("button.sel").forEach(b => { b.classList.remove("sel"); b.setAttribute("aria-pressed","false"); });
     note.value = "";
+    busy = false;
     say("✅ 已通知主播，謝謝你！", "ok");
+    refresh();
     setTimeout(tick, 1200);
   }catch(e){
+    busy = false;
     say("送出失敗，請稍後再試", "err");
-    setDisabled(false);
+    refresh();
   }
 }
 
 ITEMS.forEach(it => {
   const b = document.createElement("button");
-  b.className = "r";
+  b.className = "r" + (it.wide ? " wide" : "");
+  b.setAttribute("aria-pressed", "false");
   b.innerHTML = '<span class="e">' + it.emoji + '</span>' + it.label;
-  b.onclick = () => report(it, b);
+  b.onclick = () => {
+    const on = !picked.has(it.id);
+    if (on) picked.add(it.id); else picked.delete(it.id);
+    b.classList.toggle("sel", on);
+    b.setAttribute("aria-pressed", on);
+    if (toast.className === "err") say("");
+    refresh();
+  };
   grid.appendChild(b);
 });
+sendBtn.onclick = send;
 tick();
 </script>
 </body>
