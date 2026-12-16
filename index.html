@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- 直播狀態回報 v1.1.2 (2026-12-16)  © 2026 小寬日常  版權所有 -->
+<!-- 直播狀態回報 v1.2.0 (2026-12-16)  © 2026 小寬日常  版權所有 -->
 <html lang="zh-Hant">
 <head>
 <meta charset="UTF-8">
@@ -91,6 +91,8 @@ footer{margin-top:20px;text-align:center;color:var(--sub);font-size:.78rem}
     <input id="annText" maxlength="80" placeholder="自訂公告內容" style="margin-top:8px">
     <div class="btns"><button id="annSend" class="chip on">發布公告</button><button id="annClear" class="chip">清除公告</button></div></div>
   <div class="sec"><span>⏸️ 回報開關 <small id="pstate"></small></span><div class="btns"><button id="pauseBtn" class="chip">暫停回報</button><button id="resumeBtn" class="chip on">恢復回報</button></div></div>
+  <div class="sec"><span>⏱️ 回報冷卻時間 <small id="cdNow"></small></span><div class="chips" id="cdPresets"></div>
+    <div class="btns"><input id="cdInput" type="number" min="0" max="3600" inputmode="numeric" placeholder="自訂秒數（0–3600）" style="flex:1;min-width:0"><button id="cdSet" class="chip on">套用</button></div></div>
   <div class="sec"><span>📋 近期回報 <button id="rRefresh" class="chip">重新整理</button></span><div id="rlist" class="list"></div></div>
   <div class="sec" data-admin hidden><span>📊 回報統計 <small id="total"></small></span><div id="stats"></div></div>
   <div class="sec" data-admin hidden><span>🧰 管理工具</span><div class="btns"><button id="testBtn" class="chip">發送測試通知</button><button id="resetCd" class="chip">重設本機冷卻</button><button id="clearAll" class="chip">🧹 清除所有通知</button></div></div>
@@ -101,7 +103,7 @@ footer{margin-top:20px;text-align:center;color:var(--sub);font-size:.78rem}
 // ====== 設定區 ======
 const NTFY_SERVER = "https://ntfy.sh";
 const NTFY_TOPIC  = "liu-live-report-x7k29q2008";   // ntfy topic（需與手機 App 訂閱的名稱一致）
-const COOLDOWN_SEC = 30;                         // 同一個觀眾兩次回報的間隔
+let COOLDOWN_SEC = 30;                         // 同一個觀眾兩次回報的間隔
 const ORIENTS = ["橫式", "直式"];                // 直播畫面方向
 const ITEMS = [
   {id:"lag",   emoji:"🐌", label:"畫面卡頓",   priority:4, tags:"warning,snail"},
@@ -116,7 +118,7 @@ const ITEMS = [
   {id:"chatstuck",emoji:"🔄", label:"聊天室無法更新", priority:4, tags:"warning,arrows_counterclockwise"},
   {id:"other", emoji:"📝", label:"其他事項",   priority:3, tags:"memo", wide:true},
 ];
-const VERSION = "v1.1.2", BUILD = "2026-12-16";   // 版本號與建置日期
+const VERSION = "v1.2.0", BUILD = "2026-12-16";   // 版本號與建置日期
 const COPYRIGHT_HOLDER = "小寬日常";                 // 版權所有人
 // ====================
 
@@ -170,9 +172,11 @@ function refresh(){
   sendBtn.textContent = picked.size ? "送出回報（已選 " + picked.size + " 項）" : "送出回報";
 }
 
+let tickT = 0;
 function tick(){
+  clearTimeout(tickT);
   const left = Math.ceil(COOLDOWN_SEC - (Date.now() - lastSent) / 1000);
-  if (left > 0){ say("已送出，" + left + " 秒後可再次回報", "ok"); refresh(); setTimeout(tick, 500); }
+  if (left > 0){ say("已送出，" + left + " 秒後可再次回報", "ok"); refresh(); tickT = setTimeout(tick, 500); }
   else { if (toast.textContent.includes("後可再次")) say(""); refresh(); }
 }
 
@@ -248,6 +252,13 @@ async function sha(s){
   return [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, "0")).join("");
 }
 const banner = $("#banner"), dlg = $("#auth"), pw = $("#pw"), panel = $("#panel");
+function setCooldown(n){
+  if (!Number.isFinite(n) || n < 0 || n > 3600) return;
+  COOLDOWN_SEC = Math.round(n);
+  $("#cd").textContent = COOLDOWN_SEC;
+  $("#cdNow").textContent = "（目前：" + COOLDOWN_SEC + " 秒）";
+  tick();
+}
 function setPaused(v){
   paused = v;
   const pb = $("#pausebar"); pb.hidden = !v; pb.textContent = "⏸️ 主播暫時暫停接收回報，請稍後再試";
@@ -265,6 +276,7 @@ try{
     if (tg.includes("lr-pause")) setPaused(true);
     else if (tg.includes("lr-resume")) setPaused(false);
     else if (tg.includes("lr-clear")) applyClear(m.time);
+    else if (tg.includes("lr-cooldown")) setCooldown(+m.message);
     else if (Date.now() / 1000 - m.time < 1800) showNotice(m.message);
   }catch(_){} });
 }catch(e){}
@@ -381,7 +393,22 @@ $("#clearAll").onclick = async () => {
   if (synced) pmsg("已清除所有通知與統計（所有主播／管理員同步）", "ok");
   else pmsg("同步失敗，只清除了這台裝置", "err");
 };
+[0, 10, 30, 60, 120].forEach(s => {
+  const b = document.createElement("button");
+  b.className = "chip"; b.textContent = s ? s + " 秒" : "無冷卻";
+  b.onclick = () => { $("#cdInput").value = s; };
+  $("#cdPresets").appendChild(b);
+});
+$("#cdSet").onclick = async () => {
+  const raw = $("#cdInput").value.trim(), n = Number(raw);
+  if (raw === "" || !Number.isFinite(n) || n < 0 || n > 3600) return pmsg("請輸入 0–3600 的秒數", "err");
+  try{
+    await post(ANNOUNCE_TOPIC, {title:"冷卻時間", message:String(Math.round(n)), tags:["lr-cooldown"], priority:1});
+    setCooldown(n); pmsg("冷卻時間已設為 " + Math.round(n) + " 秒（所有觀眾同步）", "ok");
+  }catch(e){ pmsg("設定失敗", "err"); }
+};
 setPaused(false);
+$("#cdNow").textContent = "（目前：" + COOLDOWN_SEC + " 秒）";
 </script>
 </body>
 </html>
