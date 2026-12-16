@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- 直播狀態回報 v1.0.0 (2026-12-16)  © 2026 小寬日常  版權所有 -->
+<!-- 直播狀態回報 v1.1.2 (2026-12-16)  © 2026 小寬日常  版權所有 -->
 <html lang="zh-Hant">
 <head>
 <meta charset="UTF-8">
@@ -93,7 +93,7 @@ footer{margin-top:20px;text-align:center;color:var(--sub);font-size:.78rem}
   <div class="sec"><span>⏸️ 回報開關 <small id="pstate"></small></span><div class="btns"><button id="pauseBtn" class="chip">暫停回報</button><button id="resumeBtn" class="chip on">恢復回報</button></div></div>
   <div class="sec"><span>📋 近期回報 <button id="rRefresh" class="chip">重新整理</button></span><div id="rlist" class="list"></div></div>
   <div class="sec" data-admin hidden><span>📊 回報統計 <small id="total"></small></span><div id="stats"></div></div>
-  <div class="sec" data-admin hidden><span>🧰 管理工具</span><div class="btns"><button id="testBtn" class="chip">發送測試通知</button><button id="resetCd" class="chip">重設本機冷卻</button></div></div>
+  <div class="sec" data-admin hidden><span>🧰 管理工具</span><div class="btns"><button id="testBtn" class="chip">發送測試通知</button><button id="resetCd" class="chip">重設本機冷卻</button><button id="clearAll" class="chip">🧹 清除所有通知</button></div></div>
   <div id="pmsg"></div>
 </div></div>
 
@@ -116,7 +116,7 @@ const ITEMS = [
   {id:"chatstuck",emoji:"🔄", label:"聊天室無法更新", priority:4, tags:"warning,arrows_counterclockwise"},
   {id:"other", emoji:"📝", label:"其他事項",   priority:3, tags:"memo", wide:true},
 ];
-const VERSION = "v1.0.0", BUILD = "2026-12-16";   // 版本號與建置日期
+const VERSION = "v1.1.2", BUILD = "2026-12-16";   // 版本號與建置日期
 const COPYRIGHT_HOLDER = "小寬日常";                 // 版權所有人
 // ====================
 
@@ -264,6 +264,7 @@ try{
     const m = JSON.parse(e.data), tg = m.tags || [];
     if (tg.includes("lr-pause")) setPaused(true);
     else if (tg.includes("lr-resume")) setPaused(false);
+    else if (tg.includes("lr-clear")) applyClear(m.time);
     else if (Date.now() / 1000 - m.time < 1800) showNotice(m.message);
   }catch(_){} });
 }catch(e){}
@@ -290,7 +291,8 @@ pw.addEventListener("keydown", e => { if (e.key === "Enter") login(); });
 function pmsg(t, c){ const e = $("#pmsg"); e.textContent = t; e.className = c || ""; }
 function openPanel(){
   $("#ptitle").textContent = role === "admin" ? "🛠️ 管理員選單" : "🎙️ 主播選單";
-  panel.querySelectorAll("[data-admin]").forEach(e => e.hidden = role !== "admin");
+  panel.querySelectorAll("[data-admin]").forEach(e => e.hidden = !role);
+  $("#clearAll").hidden = role !== "streamer";
   pmsg(""); panel.hidden = false; loadReports();
 }
 $("#plogout").onclick = () => { role = null; panel.hidden = true; };
@@ -320,16 +322,16 @@ $("#annClear").onclick = async () => {
 async function loadReports(){
   const list = $("#rlist"); list.textContent = "讀取中…";
   try{
-    const r = await fetch(NTFY_SERVER + "/" + NTFY_TOPIC + "/json?poll=1&since=" + (role === "admin" ? "12h" : "1h"));
+    const r = await fetch(NTFY_SERVER + "/" + NTFY_TOPIC + "/json?poll=1&since=" + "12h");
     if (!r.ok) throw new Error(r.status);
-    const ms = (await r.text()).split("\n").filter(Boolean).map(l => JSON.parse(l)).filter(m => m.event === "message").reverse();
+    const ms = (await r.text()).split("\n").filter(Boolean).map(l => JSON.parse(l)).filter(m => m.event === "message" && m.time > clearedAt).reverse();
     list.textContent = ms.length ? "" : "這段時間沒有回報";
     ms.slice(0, 30).forEach(m => {
       const d = document.createElement("div"); d.className = "row";
       d.textContent = new Date(m.time * 1000).toLocaleTimeString("zh-TW", {hour12:false, timeZone:"Asia/Taipei"}) + " " + (m.title || "") + "｜" + m.message;
       list.appendChild(d);
     });
-    if (role === "admin") stats(ms);
+    stats(ms);
   }catch(e){ list.textContent = "讀取失敗"; }
 }
 function stats(ms){
@@ -356,6 +358,28 @@ $("#pauseBtn").onclick = async () => {
 $("#resumeBtn").onclick = async () => {
   try{ await post(ANNOUNCE_TOPIC, {title:"回報開關", message:"resume", tags:["lr-resume"], priority:1}); setPaused(false); pmsg("已恢復回報", "ok"); }
   catch(e){ pmsg("操作失敗", "err"); }
+};
+function applyClear(t){
+  clearedAt = t;
+  try{ localStorage.setItem("clearedAt", t); }catch(e){}
+  showNotice("");
+  if (!panel.hidden) loadReports();
+}
+let clearedAt = 0, clearArm = 0;
+try{ clearedAt = +localStorage.getItem("clearedAt") || 0; }catch(e){}
+$("#clearAll").onclick = async () => {
+  const b = $("#clearAll");
+  if (role !== "streamer") return;
+  if (!clearArm){
+    clearArm = setTimeout(() => { clearArm = 0; b.textContent = "🧹 清除所有通知"; }, 4000);
+    b.textContent = "⚠️ 再按一次：所有人員同步清除"; return;
+  }
+  clearTimeout(clearArm); clearArm = 0; b.textContent = "🧹 清除所有通知";
+  let synced = true;
+  try{ await post(ANNOUNCE_TOPIC, {title:"清除通知", message:"clear", tags:["lr-clear"], priority:1}); }catch(e){ synced = false; }
+  applyClear(Math.floor(Date.now() / 1000));
+  if (synced) pmsg("已清除所有通知與統計（所有主播／管理員同步）", "ok");
+  else pmsg("同步失敗，只清除了這台裝置", "err");
 };
 setPaused(false);
 </script>
