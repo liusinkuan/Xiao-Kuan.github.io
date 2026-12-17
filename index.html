@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- 直播狀態回報 v1.3.0 (2026-12-16)  © 2026 小寬日常  版權所有 -->
+<!-- 直播狀態回報 v1.3.4 (2026-12-16)  © 2026 小寬日常  版權所有 -->
 <html lang="zh-Hant">
 <head>
 <meta charset="UTF-8">
@@ -103,7 +103,7 @@ footer{margin-top:20px;text-align:center;color:var(--sub);font-size:.78rem}
     <div class="btns"><input id="cdInput" type="number" min="0" max="3600" inputmode="numeric" placeholder="自訂秒數（0–3600）" style="flex:1;min-width:0"><button id="cdSet" class="chip on">套用</button></div></div>
   <div class="sec"><span>📋 近期回報 <button id="rRefresh" class="chip">重新整理</button></span><div id="rlist" class="list"></div></div>
   <div class="sec" data-admin hidden><span>📊 回報統計 <small id="total"></small></span><div id="stats"></div></div>
-  <div class="sec" data-admin hidden><span>🧰 管理工具</span><div class="btns"><button id="testBtn" class="chip">發送測試通知</button><button id="resetCd" class="chip">重設本機冷卻</button><button id="clearAll" class="chip">🧹 清除所有通知</button></div></div>
+  <div class="sec" data-admin hidden><span>🧰 管理工具</span><div class="btns"><button id="testBtn" class="chip">發送測試通知</button><button id="resetCd" class="chip">重設本機冷卻</button><button id="clearAll" class="chip">🧹 清除所有通知</button><button id="diagBtn" class="chip">🔧 連線診斷</button></div></div>
   <div id="pmsg"></div>
 </div></div>
 
@@ -126,7 +126,7 @@ const ITEMS = [
   {id:"chatstuck",emoji:"🔄", label:"聊天室無法更新", priority:4, tags:"warning,arrows_counterclockwise"},
   {id:"other", emoji:"📝", label:"其他事項",   priority:3, tags:"memo", wide:true},
 ];
-const VERSION = "v1.3.0", BUILD = "2026-12-16";   // 版本號與建置日期
+const VERSION = "v1.3.4", BUILD = "2026-12-16";   // 版本號與建置日期
 const COPYRIGHT_HOLDER = "小寬日常";                 // 版權所有人
 // ====================
 
@@ -205,18 +205,13 @@ async function send(){
   const time = new Date().toLocaleTimeString("zh-TW", {hour12:false, timeZone:"Asia/Taipei"});
   busy = true; refresh(); say("送出中…");
   try{
-    const res = await fetch(NTFY_SERVER, {
-      method: "POST",
-      headers: {"Content-Type":"application/json"},
-      body: JSON.stringify({
+    await push({
         topic: NTFY_TOPIC,
         title: "觀眾回報：" + items.map(i => i.emoji + i.label).join("、"),
         message: sel.stream.trim() + "｜" + sel.orient + "｜" + time + (extra ? "｜" + extra : ""),
         priority: Math.max(...items.map(i => i.priority)),
         tags: [...new Set(items.flatMap(i => i.tags.split(",")))].slice(0, 5)
-      })
     });
-    if (!res.ok) throw new Error(res.status);
     lastSent = Date.now();
     try{ localStorage.setItem("lastReport", lastSent); }catch(e){}
     picked.clear();
@@ -228,7 +223,8 @@ async function send(){
     setTimeout(tick, 1200);
   }catch(e){
     busy = false;
-    say("送出失敗，請稍後再試", "err");
+    console.error(e);
+    say("送出失敗，請稍後再試（" + (String(e.message).startsWith("HTTP") ? e.message : e.name + ": " + e.message) + "）", "err");
     refresh();
   }
 }
@@ -317,10 +313,12 @@ function openPanel(){
 }
 $("#plogout").onclick = () => { role = null; panel.hidden = true; };
 
-async function post(topic, body){
-  const r = await fetch(NTFY_SERVER, {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({topic, ...body})});
-  if (!r.ok) throw new Error(r.status);
+// 不設 Content-Type（預設 text/plain）→ 屬於簡單請求，不需 CORS 預檢；ntfy 在根網址一律以 JSON 解析
+async function push(p){
+  const r = await fetch(NTFY_SERVER, {method:"POST", body: JSON.stringify(p)});
+  if (!r.ok) throw new Error("HTTP " + r.status);
 }
+async function post(topic, body){ await push({topic, ...body}); }
 const PRESETS = ["已收到回報，正在處理中", "已恢復，請重新整理頁面", "稍後恢復直播，請耐心等候", "休息中，馬上回來"];
 PRESETS.forEach(t => {
   const b = document.createElement("button");
@@ -415,6 +413,13 @@ $("#cdSet").onclick = async () => {
     setCooldown(n); pmsg("冷卻時間已設為 " + Math.round(n) + " 秒（所有觀眾同步）", "ok");
   }catch(e){ pmsg("設定失敗", "err"); }
 };
+$("#diagBtn").onclick = async () => {
+  const out = [], step = async (n, f) => { try{ out.push(n + ": " + await f()); }catch(e){ out.push(n + ": " + e.name + " " + e.message); } };
+  pmsg("...");
+  await step("health", async () => (await fetch(NTFY_SERVER + "/v1/health")).status);
+  await step("POST", async () => { await push({topic:NTFY_TOPIC, title:"Connection test", message:"diag", tags:["wrench"]}); return "OK"; });
+  pmsg(out.join(" | ") + " | " + VERSION + " | " + location.protocol, out.every(x => /: (200|OK)$/.test(x)) ? "ok" : "err");
+};
 setPaused(false);
 $("#cdNow").textContent = "（目前：" + COOLDOWN_SEC + " 秒）";
 // ===== 多語系（繁中／日語／英語）=====
@@ -469,6 +474,7 @@ const DICT = new Map([
 ["這段時間沒有回報","この期間の報告はありません","No reports in this period"],["讀取失敗","読み込みに失敗しました","Failed to load"],
 ["回報統計","報告の統計","Report stats"],["管理工具","管理ツール","Admin tools"],
 ["發送測試通知","テスト通知を送信","Send test notification"],["重設本機冷卻","この端末のクールダウンをリセット","Reset local cooldown"],
+["連線診斷","接続診断","Connection test"],
 ["清除所有通知","すべての通知を消去","Clear all notifications"],["再按一次：所有人員同步清除","もう一度押すと全員分を消去します","Press again: clears for all staff"],
 ["請輸入公告內容","お知らせの内容を入力してください","Please enter a notice"],["已發布公告","お知らせを投稿しました","Notice posted"],["發布失敗","投稿に失敗しました","Failed to post"],
 ["已清除公告","お知らせを消去しました","Notice cleared"],["清除失敗","消去に失敗しました","Failed to clear"],
@@ -481,6 +487,7 @@ const DICT = new Map([
 ].map(r => [r[0], r]));
 // 含數字的句子（$1 代表擷取內容）
 const PATS = [
+[/^送出失敗，請稍後再試（(.+)）$/, "送信に失敗しました。しばらくしてからお試しください（$1）", "Failed to send. Please try again later ($1)"],
 [/^已送出，(\d+) 秒後可再次回報$/, "送信しました。$1 秒後にもう一度報告できます", "Sent. You can report again in $1 s"],
 [/^送出回報（已選 (\d+) 項）$/, "報告を送信（$1 件選択中）", "Submit report ($1 selected)"],
 [/^（目前：(\d+) 秒）$/, "（現在：$1 秒）", "(Now: $1 s)"],
