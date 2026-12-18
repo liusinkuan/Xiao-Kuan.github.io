@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- 直播狀態回報 v1.3.4 (2026-12-16)  © 2026 小寬日常  版權所有 -->
+<!-- 直播狀態回報 v1.2.0 (2026-12-16)  © 2026 小寬日常  版權所有 -->
 <html lang="zh-Hant">
 <head>
 <meta charset="UTF-8">
@@ -55,19 +55,11 @@ input.bad{border-color:var(--err)}
 #pmsg.ok{color:var(--ok)}#pmsg.err{color:var(--err)}
 .banner.pause{background:rgba(248,113,113,.18);border-color:var(--err)}
 .ver{margin-top:10px;font-size:.72rem;opacity:.8}
-.lang{position:relative;display:flex;justify-content:flex-end;margin-bottom:4px}
-#langBtn{appearance:none;display:flex;align-items:center;gap:8px;border:1px solid var(--line);background:var(--card);color:var(--text);border-radius:999px;padding:6px 12px;font-size:1.05rem;cursor:pointer}
-.fl svg{width:22px;height:15px;display:block;border-radius:2px}
-.fl{display:inline-flex}
-.lmenu{position:absolute;top:100%;right:0;margin-top:6px;min-width:170px;background:var(--bg);border:1px solid var(--line);border-radius:14px;padding:6px;z-index:20;box-shadow:0 8px 24px rgba(0,0,0,.35)}
-.lmenu button{appearance:none;display:flex;align-items:center;gap:10px;width:100%;border:0;background:none;color:var(--text);padding:10px;border-radius:10px;font-size:.95rem;cursor:pointer;text-align:left}
-.lmenu button.on{background:rgba(110,168,255,.22)}
 footer{margin-top:20px;text-align:center;color:var(--sub);font-size:.78rem}
 </style>
 </head>
 <body>
 <main>
-  <div class="lang"><button id="langBtn" aria-label="Language" aria-haspopup="true">🌐<span id="curFlag" class="fl"></span></button><div id="langMenu" class="lmenu" hidden></div></div>
   <div id="pausebar" class="banner pause" hidden></div>
   <div id="banner" class="banner" hidden></div>
   <h1>📡 直播狀態回報</h1>
@@ -103,7 +95,7 @@ footer{margin-top:20px;text-align:center;color:var(--sub);font-size:.78rem}
     <div class="btns"><input id="cdInput" type="number" min="0" max="3600" inputmode="numeric" placeholder="自訂秒數（0–3600）" style="flex:1;min-width:0"><button id="cdSet" class="chip on">套用</button></div></div>
   <div class="sec"><span>📋 近期回報 <button id="rRefresh" class="chip">重新整理</button></span><div id="rlist" class="list"></div></div>
   <div class="sec" data-admin hidden><span>📊 回報統計 <small id="total"></small></span><div id="stats"></div></div>
-  <div class="sec" data-admin hidden><span>🧰 管理工具</span><div class="btns"><button id="testBtn" class="chip">發送測試通知</button><button id="resetCd" class="chip">重設本機冷卻</button><button id="clearAll" class="chip">🧹 清除所有通知</button><button id="diagBtn" class="chip">🔧 連線診斷</button></div></div>
+  <div class="sec" data-admin hidden><span>🧰 管理工具</span><div class="btns"><button id="testBtn" class="chip">發送測試通知</button><button id="resetCd" class="chip">重設本機冷卻</button><button id="clearAll" class="chip">🧹 清除所有通知</button></div></div>
   <div id="pmsg"></div>
 </div></div>
 
@@ -126,7 +118,7 @@ const ITEMS = [
   {id:"chatstuck",emoji:"🔄", label:"聊天室無法更新", priority:4, tags:"warning,arrows_counterclockwise"},
   {id:"other", emoji:"📝", label:"其他事項",   priority:3, tags:"memo", wide:true},
 ];
-const VERSION = "v1.3.4", BUILD = "2026-12-16";   // 版本號與建置日期
+const VERSION = "v1.2.0", BUILD = "2026-12-16";   // 版本號與建置日期
 const COPYRIGHT_HOLDER = "小寬日常";                 // 版權所有人
 // ====================
 
@@ -171,7 +163,7 @@ let lastSent = 0;
 try { lastSent = +localStorage.getItem("lastReport") || 0; } catch(e){}
 
 const cooling = () => Date.now() - lastSent < COOLDOWN_SEC * 1000;
-function say(msg, cls){ delete toast.dataset.cd; toast.textContent = msg; toast.className = cls || ""; }
+function say(msg, cls){ toast.textContent = msg; toast.className = cls || ""; }
 
 function refresh(){
   const off = cooling() || busy || paused;
@@ -184,8 +176,8 @@ let tickT = 0;
 function tick(){
   clearTimeout(tickT);
   const left = Math.ceil(COOLDOWN_SEC - (Date.now() - lastSent) / 1000);
-  if (left > 0){ say("已送出，" + left + " 秒後可再次回報", "ok"); toast.dataset.cd = "1"; refresh(); tickT = setTimeout(tick, 500); }
-  else { if (toast.dataset.cd) say(""); refresh(); }
+  if (left > 0){ say("已送出，" + left + " 秒後可再次回報", "ok"); refresh(); tickT = setTimeout(tick, 500); }
+  else { if (toast.textContent.includes("後可再次")) say(""); refresh(); }
 }
 
 async function send(){
@@ -205,13 +197,18 @@ async function send(){
   const time = new Date().toLocaleTimeString("zh-TW", {hour12:false, timeZone:"Asia/Taipei"});
   busy = true; refresh(); say("送出中…");
   try{
-    await push({
+    const res = await fetch(NTFY_SERVER, {
+      method: "POST",
+      headers: {"Content-Type":"application/json"},
+      body: JSON.stringify({
         topic: NTFY_TOPIC,
         title: "觀眾回報：" + items.map(i => i.emoji + i.label).join("、"),
         message: sel.stream.trim() + "｜" + sel.orient + "｜" + time + (extra ? "｜" + extra : ""),
         priority: Math.max(...items.map(i => i.priority)),
         tags: [...new Set(items.flatMap(i => i.tags.split(",")))].slice(0, 5)
+      })
     });
+    if (!res.ok) throw new Error(res.status);
     lastSent = Date.now();
     try{ localStorage.setItem("lastReport", lastSent); }catch(e){}
     picked.clear();
@@ -223,8 +220,7 @@ async function send(){
     setTimeout(tick, 1200);
   }catch(e){
     busy = false;
-    console.error(e);
-    say("送出失敗，請稍後再試（" + (String(e.message).startsWith("HTTP") ? e.message : e.name + ": " + e.message) + "）", "err");
+    say("送出失敗，請稍後再試", "err");
     refresh();
   }
 }
@@ -313,12 +309,10 @@ function openPanel(){
 }
 $("#plogout").onclick = () => { role = null; panel.hidden = true; };
 
-// 不設 Content-Type（預設 text/plain）→ 屬於簡單請求，不需 CORS 預檢；ntfy 在根網址一律以 JSON 解析
-async function push(p){
-  const r = await fetch(NTFY_SERVER, {method:"POST", body: JSON.stringify(p)});
-  if (!r.ok) throw new Error("HTTP " + r.status);
+async function post(topic, body){
+  const r = await fetch(NTFY_SERVER, {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({topic, ...body})});
+  if (!r.ok) throw new Error(r.status);
 }
-async function post(topic, body){ await push({topic, ...body}); }
 const PRESETS = ["已收到回報，正在處理中", "已恢復，請重新整理頁面", "稍後恢復直播，請耐心等候", "休息中，馬上回來"];
 PRESETS.forEach(t => {
   const b = document.createElement("button");
@@ -413,144 +407,8 @@ $("#cdSet").onclick = async () => {
     setCooldown(n); pmsg("冷卻時間已設為 " + Math.round(n) + " 秒（所有觀眾同步）", "ok");
   }catch(e){ pmsg("設定失敗", "err"); }
 };
-$("#diagBtn").onclick = async () => {
-  const out = [], step = async (n, f) => { try{ out.push(n + ": " + await f()); }catch(e){ out.push(n + ": " + e.name + " " + e.message); } };
-  pmsg("...");
-  await step("health", async () => (await fetch(NTFY_SERVER + "/v1/health")).status);
-  await step("POST", async () => { await push({topic:NTFY_TOPIC, title:"Connection test", message:"diag", tags:["wrench"]}); return "OK"; });
-  pmsg(out.join(" | ") + " | " + VERSION + " | " + location.protocol, out.every(x => /: (200|OK)$/.test(x)) ? "ok" : "err");
-};
 setPaused(false);
 $("#cdNow").textContent = "（目前：" + COOLDOWN_SEC + " 秒）";
-// ===== 多語系（繁中／日語／英語）=====
-const FLAG = {
-  tw:'<svg viewBox="0 0 30 20"><rect width="30" height="20" fill="#fe0000"/><rect width="15" height="10" fill="#000095"/><circle cx="7.5" cy="5" r="3" fill="#fff"/><circle cx="7.5" cy="5" r="2.2" fill="#000095"/><circle cx="7.5" cy="5" r="1.8" fill="#fff"/></svg>',
-  jp:'<svg viewBox="0 0 30 20"><rect width="30" height="20" fill="#fff"/><circle cx="15" cy="10" r="6" fill="#bc002d"/></svg>',
-  us:'<svg viewBox="0 0 30 20"><rect width="30" height="20" fill="#fff"/><g fill="#b22234">' + [0,1,2,3,4,5,6].map(i => '<rect y="' + (i * 3.077) + '" width="30" height="1.538"/>').join("") + '</g><rect width="12" height="10.8" fill="#3c3b6e"/></svg>'
-};
-const LANGS = [["zh","tw","繁體中文"], ["ja","jp","日本語"], ["en","us","English"]];
-// [繁中原文（不含前導 emoji）, 日語, 英語]
-const DICT = new Map([
-["直播狀態回報","ライブ配信ステータス報告","Live Stream Status Report"],
-["遇到問題嗎？可複選，選好後按「送出」告訴主播。","問題がありましたか？複数選択できます。選んだら「送信」を押して配信者に知らせてください。","Having trouble? Select all that apply, then tap Submit to let the streamer know."],
-["直播項目（必填）","配信タイトル（必須）","Stream (required)"],
-["例如：2027跨年直播","例：2027年カウントダウン配信","e.g. 2027 New Year countdown stream"],
-["觀看方式","視聴スタイル","Viewing mode"],
-["橫式","横向き","Landscape"],["直式","縦向き","Portrait"],
-["畫面卡頓","映像がカクつく","Video lagging"],["沒有聲音","音が出ない","No sound"],
-["聲音太小","音が小さい","Volume too low"],["聲音太大","音が大きい","Volume too loud"],
-["畫面模糊","映像がぼやける","Blurry video"],["黑畫面","黒い画面","Black screen"],
-["音畫不同步","音と映像がずれる","Audio out of sync"],["直播中斷","配信が中断","Stream down"],
-["聊天室卡頓","チャットが重い","Chat lagging"],["聊天室無法更新","チャットが更新されない","Chat not updating"],["其他事項","その他","Other"],
-["補充說明（選填；選「其他事項」時必填）","補足説明（任意。「その他」を選んだ場合は必須）","Notes (optional; required for “Other”)"],
-["例如：手機 / 4G / 約 10 秒前開始","例：スマホ / 4G / 約10秒前から","e.g. phone / 4G / started ~10 s ago"],
-["送出回報","報告を送信","Submit report"],
-["同一類型回報有","報告間隔：","Cooldown between reports:"],
-["秒冷卻，避免重複通知","秒（重複通知を防ぐため）","s (prevents duplicate alerts)"],
-["主播／管理員","配信者／管理者","Streamer / Admin"],
-["請先填寫直播項目","配信タイトルを入力してください","Please enter the stream name first"],
-["請在補充說明填寫其他事項","「その他」の内容を補足説明に入力してください","Please describe the issue in Notes"],
-["送出中…","送信中…","Sending…"],
-["已通知主播，謝謝你！","配信者に通知しました。ありがとうございます！","The streamer has been notified. Thank you!"],
-["送出失敗，請稍後再試","送信に失敗しました。しばらくしてからお試しください","Failed to send. Please try again later"],
-["主播暫時暫停接收回報，請稍後再試","配信者が一時的に報告の受付を停止しています。しばらくお待ちください","The streamer has temporarily paused reports. Please try again later"],
-["已收到回報，正在處理中","報告を受け取りました。対応中です","Report received. We're working on it"],
-["已恢復，請重新整理頁面","復旧しました。ページを再読み込みしてください","Fixed. Please refresh the page"],
-["稍後恢復直播，請耐心等候","まもなく配信を再開します。しばらくお待ちください","The stream will resume shortly. Thanks for waiting"],
-["休息中，馬上回來","休憩中です。すぐ戻ります","On a break, back soon"],
-["主播／管理員登入","配信者／管理者ログイン","Streamer / Admin login"],
-["輸入密碼","パスワードを入力","Enter password"],["取消","キャンセル","Cancel"],["進入","入る","Enter"],
-["密碼錯誤","パスワードが違います","Incorrect password"],
-["嘗試次數過多，請稍後再試","試行回数が多すぎます。しばらくしてからお試しください","Too many attempts. Please try again later"],
-["此環境不支援登入（需使用 https 網址）","この環境ではログインできません（https が必要です）","Login isn't supported here (https required)"],
-["管理員選單","管理者メニュー","Admin menu"],["主播選單","配信者メニュー","Streamer menu"],["登出","ログアウト","Log out"],
-["發布公告給觀眾","視聴者にお知らせを送る","Post a notice to viewers"],
-["自訂公告內容","お知らせの内容","Custom notice"],["發布公告","お知らせを投稿","Post notice"],["清除公告","お知らせを消去","Clear notice"],
-["回報開關","報告の受付","Report switch"],["（目前：已暫停）","（現在：停止中）","(Now: paused)"],["（目前：開放中）","（現在：受付中）","(Now: open)"],
-["暫停回報","報告を停止","Pause reports"],["恢復回報","報告を再開","Resume reports"],
-["回報冷卻時間","報告のクールダウン","Report cooldown"],["無冷卻","なし","No cooldown"],
-["自訂秒數（0–3600）","秒数を指定（0–3600）","Custom seconds (0–3600)"],["套用","適用","Apply"],
-["近期回報","最近の報告","Recent reports"],["重新整理","更新","Refresh"],["讀取中…","読み込み中…","Loading…"],
-["這段時間沒有回報","この期間の報告はありません","No reports in this period"],["讀取失敗","読み込みに失敗しました","Failed to load"],
-["回報統計","報告の統計","Report stats"],["管理工具","管理ツール","Admin tools"],
-["發送測試通知","テスト通知を送信","Send test notification"],["重設本機冷卻","この端末のクールダウンをリセット","Reset local cooldown"],
-["連線診斷","接続診断","Connection test"],
-["清除所有通知","すべての通知を消去","Clear all notifications"],["再按一次：所有人員同步清除","もう一度押すと全員分を消去します","Press again: clears for all staff"],
-["請輸入公告內容","お知らせの内容を入力してください","Please enter a notice"],["已發布公告","お知らせを投稿しました","Notice posted"],["發布失敗","投稿に失敗しました","Failed to post"],
-["已清除公告","お知らせを消去しました","Notice cleared"],["清除失敗","消去に失敗しました","Failed to clear"],
-["已暫停回報","報告を停止しました","Reports paused"],["已恢復回報","報告を再開しました","Reports resumed"],["操作失敗","操作に失敗しました","Action failed"],
-["測試通知已送出","テスト通知を送信しました","Test notification sent"],["送出失敗","送信に失敗しました","Failed to send"],
-["已重設本機冷卻","クールダウンをリセットしました","Local cooldown reset"],
-["已清除所有通知與統計（所有主播／管理員同步）","すべての通知と統計を消去しました（全員に同期）","All notifications and stats cleared (synced to all staff)"],
-["同步失敗，只清除了這台裝置","同期に失敗し、この端末のみ消去しました","Sync failed; cleared on this device only"],
-["請輸入 0–3600 的秒數","0〜3600 の秒数を入力してください","Enter seconds between 0 and 3600"],["設定失敗","設定に失敗しました","Failed to set"]
-].map(r => [r[0], r]));
-// 含數字的句子（$1 代表擷取內容）
-const PATS = [
-[/^送出失敗，請稍後再試（(.+)）$/, "送信に失敗しました。しばらくしてからお試しください（$1）", "Failed to send. Please try again later ($1)"],
-[/^已送出，(\d+) 秒後可再次回報$/, "送信しました。$1 秒後にもう一度報告できます", "Sent. You can report again in $1 s"],
-[/^送出回報（已選 (\d+) 項）$/, "報告を送信（$1 件選択中）", "Submit report ($1 selected)"],
-[/^（目前：(\d+) 秒）$/, "（現在：$1 秒）", "(Now: $1 s)"],
-[/^（近 12 小時共 (\d+) 則）$/, "（直近12時間：$1 件）", "(last 12 h: $1)"],
-[/^(\d+) 秒$/, "$1 秒", "$1 s"],
-[/^冷卻時間已設為 (\d+) 秒（所有觀眾同步）$/, "クールダウンを $1 秒に設定しました（全視聴者に同期）", "Cooldown set to $1 s (synced to all viewers)"],
-[/^📣 主播公告：([\s\S]*)$/, "📣 配信者からのお知らせ：$1", "📣 Streamer notice: $1"],
-[/^© 2026 (.+)．版權所有｜直播狀態回報 (\S+)（(.+)）$/, "© 2026 $1｜All rights reserved｜ライブ配信ステータス報告 $2（$3）", "© 2026 $1. All rights reserved. | Live Stream Status Report $2 ($3)"]
-];
-let lang = "zh";
-try{ lang = localStorage.getItem("lang") || ""; }catch(e){}
-if (!LANGS.some(x => x[0] === lang)){
-  const nl = (navigator.language || "").toLowerCase();
-  lang = nl.startsWith("ja") ? "ja" : nl.startsWith("zh") ? "zh" : "en";
-}
-function tr(s){
-  if (lang === "zh") return s;
-  const k = s.trim(); if (!k) return s;
-  const L = lang === "ja" ? 1 : 2;
-  for (const p of PATS){
-    const m = k.match(p[0]);
-    if (m) return s.replace(k, () => p[L].replace(/\$(\d)/g, (_, i) => tr(m[i])));
-  }
-  const m = s.match(/^([^\p{L}\p{N}（(「]*)([\s\S]*?)(\s*)$/u), r = DICT.get(m[2]);
-  return r ? m[1] + r[L] + m[3] : s;
-}
-const rec = new WeakMap();
-function tn(n){
-  const r = rec.get(n); if (r && n.data === r.out) return;
-  const out = tr(n.data); rec.set(n, {src:n.data, out}); if (out !== n.data) n.data = out;
-}
-function walk(root){ const w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT); for (let n; n = w.nextNode();) tn(n); }
-function applyLang(){
-  const w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
-  for (let n; n = w.nextNode();){
-    const r = rec.get(n), src = r && n.data === r.out ? r.src : n.data, out = tr(src);
-    rec.set(n, {src, out}); if (n.data !== out) n.data = out;
-  }
-  document.querySelectorAll("[placeholder]").forEach(e => { e.dataset.zp = e.dataset.zp || e.placeholder; e.placeholder = tr(e.dataset.zp); });
-  document.title = tr("直播狀態回報");
-  document.documentElement.lang = {zh:"zh-Hant", ja:"ja", en:"en"}[lang];
-}
-new MutationObserver(ms => ms.forEach(m => {
-  if (m.type === "characterData") tn(m.target);
-  else m.addedNodes.forEach(n => { if (n.nodeType === 3) tn(n); else if (n.nodeType === 1) walk(n); });
-})).observe(document.body, {childList:true, subtree:true, characterData:true});
-
-const lm = $("#langMenu");
-function setLang(c){
-  lang = c; try{ localStorage.setItem("lang", c); }catch(e){}
-  applyLang();
-  $("#curFlag").innerHTML = FLAG[LANGS.find(x => x[0] === c)[1]];
-  lm.querySelectorAll("button").forEach(b => b.classList.toggle("on", b.dataset.c === c));
-  lm.hidden = true;
-}
-LANGS.forEach(([c, f, n]) => {
-  const b = document.createElement("button");
-  b.dataset.c = c; b.innerHTML = '<span class="fl">' + FLAG[f] + '</span>' + n;
-  b.onclick = () => setLang(c); lm.appendChild(b);
-});
-$("#langBtn").onclick = e => { e.stopPropagation(); lm.hidden = !lm.hidden; };
-document.addEventListener("click", e => { if (!e.target.closest(".lang")) lm.hidden = true; });
-setLang(lang);
 </script>
 </body>
 </html>
